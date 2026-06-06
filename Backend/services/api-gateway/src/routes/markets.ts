@@ -10,6 +10,8 @@ const markets = [
   { symbol: "EURUSD", label: "EUR/USD", base: "EUR", quote: "USD" },
 ];
 
+const PERSISTENCE_SERVICE_URL = process.env.PERSISTENCE_SERVICE_URL ?? "http://localhost:4005";
+
 marketRouter.get("/", (_, res) => {
   res.json({
     success: true,
@@ -20,7 +22,7 @@ marketRouter.get("/", (_, res) => {
 marketRouter.get("/:symbol/orderbook", async (req, res) => {
   try {
     const response = await fetch(
-      "http://localhost:4005/snapshot/orderbook/" + req.params.symbol,
+      `${PERSISTENCE_SERVICE_URL}/snapshot/orderbook/` + req.params.symbol,
     );
     const data = await response.json();
 
@@ -34,7 +36,7 @@ marketRouter.get("/:symbol/trades", async (req, res) => {
   try {
     const limit = req.query.limit ?? 200;
     const response = await fetch(
-      `http://localhost:4005/trades/${req.params.symbol}?limit=${limit}`,
+      `${PERSISTENCE_SERVICE_URL}/trades/${req.params.symbol}?limit=${limit}`,
     );
     const data = await response.json();
 

@@ -15,17 +15,17 @@ import { createClient } from "redis";
 import { Pool } from "pg";
 
 export const timescalePool = new Pool({
-  host: "localhost",
-  port: 5433,
-  user: "user",
-  password: "password",
-  database: "marketdata",
+  host: process.env.TIMESCALEDB_HOST || "localhost",
+  port: parseInt(process.env.TIMESCALEDB_PORT || "5433"),
+  user: process.env.TIMESCALEDB_USER || "user",
+  password: process.env.TIMESCALEDB_PASSWORD || "password",
+  database: process.env.TIMESCALEDB_NAME || "marketdata",
 });
 
 const app = express();
 
 const pub = createClient({
-  url: "redis://localhost:6379",
+  url: process.env.REDIS_URL || "redis://localhost:6379",
 });
 
 app.get("/snapshot/orderbooks", (_, res) => {

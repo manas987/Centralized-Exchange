@@ -3,10 +3,12 @@ import { authMiddleware } from "../middlewares/auth";
 
 const orderRouter = Router();
 
+const TRADING_SERVICE_URL = process.env.TRADING_SERVICE_URL ?? "http://localhost:4002";
+
 orderRouter.post("/", authMiddleware, async (req, res) => {
   try {
     const user = (req as any).user;
-    const response = await fetch("http://localhost:4002/order", {
+    const response = await fetch(`${TRADING_SERVICE_URL}/order`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -27,7 +29,7 @@ orderRouter.post("/", authMiddleware, async (req, res) => {
 orderRouter.get("/", authMiddleware, async (req, res) => {
   try {
     const user = (req as any).user;
-    const response = await fetch("http://localhost:4002/order");
+    const response = await fetch(`${TRADING_SERVICE_URL}/order`);
 
     const data = await response.json();
 
@@ -49,7 +51,7 @@ orderRouter.get("/", authMiddleware, async (req, res) => {
 });
 orderRouter.get("/:orderId", async (req, res) => {
   try {
-    const url = "http://localhost:4002/order/" + req.params.orderId;
+    const url = `${TRADING_SERVICE_URL}/order/` + req.params.orderId;
 
     const response = await fetch(url);
 

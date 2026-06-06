@@ -2,7 +2,7 @@ import { createClient } from "redis";
 import { WebSocketServer } from "ws";
 
 const sub = createClient({
-  url: "redis://localhost:6379",
+  url: process.env.REDIS_URL || "redis://localhost:6379",
 });
 
 const wss = new WebSocketServer({
@@ -84,7 +84,6 @@ wss.on("connection", (ws) => {
           });
         });
       }
-
       tradeSubs.get(symbol)!.add(ws);
     }
   });

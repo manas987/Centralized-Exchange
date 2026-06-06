@@ -7,12 +7,13 @@ import { pool } from "./db";
 
 const app = express();
 const transporter = nodemailer.createTransport({
-  service: "gmail",
+  service: process.env.SMTP_SERVICE ?? "gmail",
   auth: {
-    user: "manaskushwaha123@gmail.com",
-    pass: "whty ldzu vkhv fhqt",
+    user: process.env.SMTP_USER,
+    pass: process.env.SMTP_PASS,
   },
 });
+const PERSISTENCE_SERVICE_URL = process.env.PERSISTENCE_SERVICE_URL ?? "http://localhost:4005";
 const SECRET_KEY = process.env.JWT_SECRET ?? "dev-secret";
 
 app.use(express.json());
@@ -130,7 +131,7 @@ app.get("/balance", async (req, res) => {
   }
 
   try {
-    const response = await fetch("http://localhost:4005/snapshot/wallets");
+    const response = await fetch(`${PERSISTENCE_SERVICE_URL}/snapshot/wallets`);
     const wallets = await response.json();
 
     res.json({

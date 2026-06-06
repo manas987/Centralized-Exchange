@@ -2,11 +2,11 @@ import { OrderedMap } from "js-sdsl";
 import { Pool } from "pg";
 
 export const pool = new Pool({
-  host: "localhost",
-  port: 5432,
-  user: "user",
-  password: "password",
-  database: "trading",
+  host: process.env.DB_HOST || "localhost",
+  port: parseInt(process.env.DB_PORT || "5432"),
+  user: process.env.DB_USER || "user",
+  password: process.env.DB_PASSWORD || "password",
+  database: process.env.DB_NAME || "trading",
 });
 
 type Order = {

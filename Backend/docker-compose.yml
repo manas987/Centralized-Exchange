@@ -24,9 +24,9 @@ services:
   postgres:
     image: postgres:15
     environment:
-      POSTGRES_USER: user
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: trading
+      POSTGRES_USER: ${DB_USER:-user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-password}
+      POSTGRES_DB: ${DB_NAME:-trading}
     ports:
       - "5432:5432"
     volumes:
@@ -37,9 +37,9 @@ services:
     container_name: timescaledb
     restart: always
     environment:
-      POSTGRES_USER: user
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: marketdata
+      POSTGRES_USER: ${TIMESCALEDB_USER:-user}
+      POSTGRES_PASSWORD: ${TIMESCALEDB_PASSWORD:-password}
+      POSTGRES_DB: ${TIMESCALEDB_NAME:-marketdata}
     ports:
       - "5433:5432"
     volumes:

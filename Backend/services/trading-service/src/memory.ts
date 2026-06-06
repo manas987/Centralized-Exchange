@@ -368,13 +368,15 @@ async function start() {
   console.log("wallet withdraw consumer started");
 }
 
+const PERSISTENCE_SERVICE_URL = process.env.PERSISTENCE_SERVICE_URL ?? "http://localhost:4005";
+
 async function recoverState() {
   const walletsSnapshot = await fetch(
-    "http://localhost:4005/snapshot/wallets",
+    `${PERSISTENCE_SERVICE_URL}/snapshot/wallets`,
   ).then((r) => r.json());
 
   const booksSnapshot = await fetch(
-    "http://localhost:4005/snapshot/orderbooks",
+    `${PERSISTENCE_SERVICE_URL}/snapshot/orderbooks`,
   ).then((r) => r.json());
 
   for (const [userId, userWallets] of Object.entries(walletsSnapshot)) {

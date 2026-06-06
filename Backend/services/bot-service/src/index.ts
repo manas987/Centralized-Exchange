@@ -48,8 +48,8 @@ const app = express();
 app.use(express.json());
 
 const PORT = numberFromEnv("BOT_PORT", 4010);
-const AUTH_URL = process.env.AUTH_URL ?? "http://localhost:4001";
-const TRADING_URL = process.env.TRADING_URL ?? "http://localhost:4002";
+const AUTH_URL = process.env.AUTH_SERVICE_URL ?? "http://localhost:4001";
+const TRADING_URL = process.env.TRADING_SERVICE_URL ?? "http://localhost:4002";
 const BOT_INTERVAL_MS = numberFromEnv("BOT_INTERVAL_MS", 1600);
 const BOT_START_DELAY_MS = numberFromEnv("BOT_START_DELAY_MS", 12_000);
 const BOT_AUTOSTART = process.env.BOT_AUTOSTART !== "false";

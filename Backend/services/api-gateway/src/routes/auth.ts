@@ -2,9 +2,11 @@ import { Router } from "express";
 
 const authRouter = Router();
 
+const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL ?? "http://localhost:4001";
+
 authRouter.post("/magic-link", async (req, res) => {
   try {
-    const response = await fetch("http://localhost:4001/magic-link", {
+    const response = await fetch(`${AUTH_SERVICE_URL}/magic-link`, {
       method: "POST",
       headers: { "Content-type": "application/json" },
       body: JSON.stringify(req.body),
@@ -21,7 +23,7 @@ authRouter.post("/magic-link", async (req, res) => {
 authRouter.get("/verify", async (req, res) => {
   const token = req.query.token;
   try {
-    const url = "http://localhost:4001/verify?token=" + token;
+    const url = `${AUTH_SERVICE_URL}/verify?token=` + token;
 
     const response = await fetch(url, {
       method: "GET",

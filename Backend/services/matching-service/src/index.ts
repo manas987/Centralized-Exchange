@@ -47,9 +47,11 @@ async function start() {
   });
 }
 
+const PERSISTENCE_SERVICE_URL = process.env.PERSISTENCE_SERVICE_URL ?? "http://localhost:4005";
+
 async function recoverState() {
   const snapshot = await fetch(
-    "http://localhost:4005/snapshot/orderbooks",
+    `${PERSISTENCE_SERVICE_URL}/snapshot/orderbooks`,
   ).then((r) => r.json());
 
   for (const [symbol, levels] of Object.entries(snapshot.bids)) {
