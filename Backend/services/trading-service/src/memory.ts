@@ -13,6 +13,13 @@ export type LocalBook = {
   lastPrice: number;
 };
 
+export function getBaseAsset(symbol: string) {
+  if (symbol.includes("/")) return symbol.split("/")[0];
+  if (symbol.endsWith("USDT")) return symbol.slice(0, -4);
+  if (symbol.endsWith("USD")) return symbol.slice(0, -3);
+  return symbol;
+}
+
 export type Order = {
   id: number;
   user_id: number;
@@ -76,9 +83,9 @@ export async function addWallet(wallet: any) {
   await publishWalletSnapshot(userId);
 }
 
-export async function depositUsd(userId: number, amount: number) {
-  const usdWallet = getWallet(userId, "USD");
-  usdWallet.available += amount;
+export async function depositAsset(userId: number, asset: string, amount: number) {
+  const wallet = getWallet(userId, asset.toUpperCase());
+  wallet.available += amount;
 
   await publishWalletSnapshot(userId);
 }
@@ -94,35 +101,6 @@ export async function withdrawUsd(userId: number, amount: number) {
 
   await publishWalletSnapshot(userId);
   return usdWallet;
-}
-
-export async function settleTrade(trade: any) {
-  const buyerUsd = getWallet(trade.buyer_id, "USD");
-  const buyerCoin = getWallet(trade.buyer_id, trade.symbol);
-  const sellerUsd = getWallet(trade.seller_id, "USD");
-  const sellerCoin = getWallet(trade.seller_id, trade.symbol);
-
-  const cost = trade.price * trade.quantity;
-
-  buyerUsd.locked -= cost;
-  buyerCoin.available += trade.quantity;
-
-  sellerCoin.locked -= trade.quantity;
-  sellerUsd.available += cost;
-
-  const buyOrder = orders.get(trade.buy_order_id);
-  const sellOrder = orders.get(trade.sell_order_id);
-
-  if (buyOrder) {
-    buyOrder.filled += trade.quantity;
-  }
-
-  if (sellOrder) {
-    sellOrder.filled += trade.quantity;
-  }
-
-  await publishWalletSnapshot(trade.buyer_id);
-  await publishWalletSnapshot(trade.seller_id);
 }
 
 export const localBooks = new Map<string, LocalBook>();
@@ -141,6 +119,29 @@ export function getLocalBook(symbol: string): LocalBook {
   }
 
   return book;
+}
+
+export function serializeWallet(userId: number) {
+  const userWallets = wallets.get(userId);
+
+  return userWallets ? Object.fromEntries(userWallets) : {};
+}
+
+export function serializeLocalBook(symbol: string) {
+  const book = getLocalBook(symbol);
+
+  return {
+    symbol,
+    bids: [...book.bids.entries()]
+      .map(([price, quantity]) => ({ price, quantity }))
+      .filter((level) => level.quantity > 0)
+      .sort((a, b) => b.price - a.price),
+    asks: [...book.asks.entries()]
+      .map(([price, quantity]) => ({ price, quantity }))
+      .filter((level) => level.quantity > 0)
+      .sort((a, b) => a.price - b.price),
+    lastPrice: book.lastPrice,
+  };
 }
 
 export function estimateMarketBuyCoins(symbol: string, usdBudget: number) {
@@ -189,7 +190,78 @@ export function estimateMarketBuyCost(symbol: string, coinQty: number) {
   return cost;
 }
 
-export async function handleDelta(delta: any) {
+function unlock(wallet: Wallet, amount: number) {
+  const safeAmount = Math.max(0, amount);
+  const released = Math.min(wallet.locked, safeAmount);
+  wallet.locked -= released;
+  return released;
+}
+
+function releaseFinishedOrderLock(order: Order) {
+  const remainingLock = Math.max(0, order.locked_amount);
+  const remainingQuantity = Math.max(0, order.quantity - order.filled);
+  const shouldRelease = order.type === "MARKET" || remainingQuantity <= 0.00000001;
+
+  if (!shouldRelease || remainingLock <= 0) {
+    return false;
+  }
+
+  const asset = order.side === "BUY" ? "USD" : getBaseAsset(order.symbol);
+  const wallet = getWallet(order.user_id, asset);
+  const released = unlock(wallet, remainingLock);
+  wallet.available += released;
+  order.locked_amount = 0;
+
+  return released > 0;
+}
+
+export async function settleTrade(trade: any) {
+  const baseAsset = getBaseAsset(trade.symbol);
+  const buyerUsd = getWallet(trade.buyer_id, "USD");
+  const buyerCoin = getWallet(trade.buyer_id, baseAsset);
+  const sellerUsd = getWallet(trade.seller_id, "USD");
+  const sellerCoin = getWallet(trade.seller_id, baseAsset);
+
+  const cost = trade.price * trade.quantity;
+  const buyOrder = orders.get(trade.buy_order_id);
+  const sellOrder = orders.get(trade.sell_order_id);
+  const buyerReservedForTrade =
+    buyOrder?.type === "LIMIT" ? buyOrder.price * trade.quantity : cost;
+
+  const buyerUnlocked = unlock(buyerUsd, buyerReservedForTrade);
+  buyerUsd.available += Math.max(0, buyerUnlocked - cost);
+  buyerCoin.available += trade.quantity;
+
+  unlock(sellerCoin, trade.quantity);
+  sellerUsd.available += cost;
+
+  if (buyOrder) {
+    buyOrder.filled += trade.quantity;
+    buyOrder.locked_amount = Math.max(
+      0,
+      buyOrder.locked_amount - buyerReservedForTrade,
+    );
+    releaseFinishedOrderLock(buyOrder);
+  }
+
+  if (sellOrder) {
+    sellOrder.filled += trade.quantity;
+    sellOrder.locked_amount = Math.max(
+      0,
+      sellOrder.locked_amount - trade.quantity,
+    );
+    releaseFinishedOrderLock(sellOrder);
+  }
+
+  await publishWalletSnapshot(trade.buyer_id);
+  await publishWalletSnapshot(trade.seller_id);
+}
+
+export async function handleDelta(delta: any, matchedOrder?: Partial<Order>) {
+  if (!delta?.symbol || !Array.isArray(delta.bids) || !Array.isArray(delta.asks)) {
+    return;
+  }
+
   const book = getLocalBook(delta.symbol);
 
   for (const bid of delta.bids) {
@@ -208,12 +280,27 @@ export async function handleDelta(delta: any) {
     }
   }
 
-  for (const trade of delta.trades) {
+  for (const trade of delta.trades ?? []) {
     book.lastPrice = trade.price;
 
     await settleTrade(trade);
 
     console.log("trade", trade.symbol, trade.price);
+  }
+
+  if (matchedOrder?.id != null) {
+    const localOrder = orders.get(Number(matchedOrder.id));
+
+    if (localOrder) {
+      const filled = Number(matchedOrder.filled);
+      if (Number.isFinite(filled)) {
+        localOrder.filled = Math.max(localOrder.filled, filled);
+      }
+
+      if (releaseFinishedOrderLock(localOrder)) {
+        await publishWalletSnapshot(localOrder.user_id);
+      }
+    }
   }
 }
 
@@ -230,7 +317,7 @@ async function publish(topic: string, value: any) {
   });
 }
 
-async function publishWalletSnapshot(userId: number) {
+export async function publishWalletSnapshot(userId: number) {
   const userWallets = wallets.get(userId);
   await publish("wallet_snapshot", {
     userId,
@@ -245,8 +332,7 @@ async function start() {
     topic: "orderbook_updates",
 
     onMessage: async ({ value }) => {
-      const delta = value.delta;
-      handleDelta(delta);
+      await handleDelta(value?.delta, value?.order);
     },
   });
   console.log("orderbook consumer started");
@@ -256,7 +342,7 @@ async function start() {
     topic: "wallet_created",
 
     onMessage: async ({ value }) => {
-      addWallet(value);
+      await addWallet(value);
     },
   });
   console.log("orderbook wallet consumer started");
@@ -266,7 +352,7 @@ async function start() {
     topic: "wallet_deposit",
 
     onMessage: async ({ value }) => {
-      depositUsd(value.userId, value.amount);
+      await depositAsset(value.userId, value.asset ?? "USD", value.amount);
     },
   });
   console.log("wallet deposit consumer started");
@@ -276,7 +362,7 @@ async function start() {
     topic: "wallet_withdraw",
 
     onMessage: async ({ value }) => {
-      withdrawUsd(value.userId, value.amount);
+      await withdrawUsd(value.userId, value.amount);
     },
   });
   console.log("wallet withdraw consumer started");

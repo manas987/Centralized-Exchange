@@ -6,18 +6,23 @@ export async function createConsumer({
   topic,
   onMessage,
   seekOffset,
+  fromBeginning,
 }: {
   kafka: Kafka;
   groupId: string;
   topic: string;
   seekOffset?: string;
+  fromBeginning?: boolean;
   onMessage: (data: { value: any; message: any }) => Promise<void>;
 }) {
   const consumer = kafka.consumer({ groupId });
 
   await consumer.connect();
 
-  await consumer.subscribe({ topic, fromBeginning: true });
+  await consumer.subscribe({
+    topic,
+    fromBeginning: fromBeginning ?? (seekOffset != null),
+  });
 
   if (seekOffset) {
     consumer.seek({
@@ -30,9 +35,19 @@ export async function createConsumer({
   await consumer.run({
     eachMessage: async ({ message }) => {
       const value = message.value?.toString();
+      let parsedValue = null;
+
+      if (value) {
+        try {
+          parsedValue = JSON.parse(value);
+        } catch (err) {
+          console.warn(`Skipping invalid Kafka payload on ${topic}`, err);
+          return;
+        }
+      }
 
       await onMessage({
-        value: value ? JSON.parse(value) : null,
+        value: parsedValue,
         message,
       });
     },

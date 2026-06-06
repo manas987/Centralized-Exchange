@@ -14,17 +14,33 @@ async function start() {
     groupId: "matching_group",
     topic: "orders_created",
     onMessage: async ({ value }) => {
-      const delta = await matching_engine(value);
+      const order = value?.order ?? value;
+
+      if (!order?.symbol || !order?.side || !order?.type) {
+        console.warn("skipping invalid order message", value);
+        return;
+      }
+
+      const matchResult = await matching_engine({ order });
       const producer = await producertemp;
       await producer.send({
         topic: "order_completed",
         value: {
-          symbol: delta.symbol,
-          delta: delta.delta,
+          symbol: matchResult.symbol,
+          delta: matchResult.delta,
+          order,
 
-          bigDeltaBids: [...delta.bigDeltaBids.entries()],
+          bigDeltaBids: [...matchResult.bigDeltaBids.entries()],
 
-          bigDeltaAsks: [...delta.bigDeltaAsks.entries()],
+          bigDeltaAsks: [...matchResult.bigDeltaAsks.entries()],
+        },
+      });
+      await producer.send({
+        topic: "orderbook_updates",
+        value: {
+          symbol: matchResult.symbol,
+          delta: matchResult.delta,
+          order,
         },
       });
     },

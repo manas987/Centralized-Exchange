@@ -3,6 +3,7 @@ import {
   getWallet,
   estimateMarketBuyCost,
   estimateMarketBuyCoins,
+  getBaseAsset,
 } from "./memory";
 
 export async function balanceMiddleware(
@@ -19,7 +20,7 @@ export async function balanceMiddleware(
     }
 
     const usdWallet = getWallet(user_id, "USD");
-    const coinWallet = getWallet(user_id, symbol);
+    const coinWallet = getWallet(user_id, getBaseAsset(symbol));
 
     let lockedAmount = 0;
 

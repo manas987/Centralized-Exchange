@@ -82,8 +82,14 @@ function getLevelRemainingQuantity(orders: Order[]) {
   return total;
 }
 
-function matchLimitBuy(order: Order, delta: OrderBookDelta, bigDelta: any) {
+function matchLimitBuy(
+  order: Order,
+  delta: OrderBookDelta,
+  bigDeltaBids: any,
+  bigDeltaAsks: any,
+) {
   const askBook = getAsk(order.symbol);
+  const bidBook = getBid(order.symbol);
 
   while (order.quantity - order.filled > 0) {
     const bestAsk = askBook.front();
@@ -134,7 +140,7 @@ function matchLimitBuy(order: Order, delta: OrderBookDelta, bigDelta: any) {
       const remaining = getLevelRemainingQuantity(availableSellers);
       delta.asks.push({ price: askPrice, quantity: remaining });
     }
-    bigDelta.set(askPrice, availableSellers);
+    bigDeltaAsks.set(askPrice, availableSellers);
   }
   if (order.quantity - order.filled > 0) {
     addBid(order);
@@ -142,11 +148,18 @@ function matchLimitBuy(order: Order, delta: OrderBookDelta, bigDelta: any) {
       price: order.price,
       quantity: order.quantity - order.filled,
     });
+    bigDeltaBids.set(order.price, bidBook.getElementByKey(order.price));
   }
 }
 
-function matchLimitSell(order: Order, delta: OrderBookDelta, bigDelta: any) {
+function matchLimitSell(
+  order: Order,
+  delta: OrderBookDelta,
+  bigDeltaBids: any,
+  bigDeltaAsks: any,
+) {
   const bidBook = getBid(order.symbol);
+  const askBook = getAsk(order.symbol);
 
   while (order.quantity - order.filled > 0) {
     const bestBid = bidBook.back();
@@ -196,7 +209,7 @@ function matchLimitSell(order: Order, delta: OrderBookDelta, bigDelta: any) {
       delta.bids.push({ price: bidPrice, quantity: remaining }); // level updated
     }
 
-    bigDelta.set(bidPrice, availableBuyers);
+    bigDeltaBids.set(bidPrice, availableBuyers);
   }
 
   if (order.quantity - order.filled > 0) {
@@ -205,6 +218,7 @@ function matchLimitSell(order: Order, delta: OrderBookDelta, bigDelta: any) {
       price: order.price,
       quantity: order.quantity - order.filled,
     });
+    bigDeltaAsks.set(order.price, askBook.getElementByKey(order.price));
   }
 }
 
@@ -355,14 +369,14 @@ export async function matching_engine({ order }: { order: Order }) {
 
   if (order.side === "BUY") {
     if (order.type === "LIMIT") {
-      matchLimitBuy(order, delta, bigDeltaAsks);
+      matchLimitBuy(order, delta, bigDeltaBids, bigDeltaAsks);
     } else {
       matchMarketBuy(order, delta, bigDeltaAsks);
     }
   }
   if (order.side === "SELL") {
     if (order.type === "LIMIT") {
-      matchLimitSell(order, delta, bigDeltaBids);
+      matchLimitSell(order, delta, bigDeltaBids, bigDeltaAsks);
     } else {
       matchMarketSell(order, delta, bigDeltaBids);
     }

@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 
-const SECRET_KEY = "NIGGA JI";
+const SECRET_KEY = process.env.JWT_SECRET ?? "dev-secret";
 
 export function authMiddleware(
   req: Request,

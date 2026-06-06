@@ -1,7 +1,14 @@
 import "dotenv/config";
 import express from "express";
 import { createProducer } from "../../../shared/kafka/producer";
-import { kafka, createOrder, orders } from "./memory";
+import {
+  kafka,
+  createOrder,
+  orders,
+  publishWalletSnapshot,
+  serializeLocalBook,
+  serializeWallet,
+} from "./memory";
 import { balanceMiddleware } from "./bal_checker";
 
 const app = express();
@@ -36,6 +43,7 @@ app.post("/order", balanceMiddleware, async (req, res) => {
     });
 
     await publisher("orders_created", order);
+    await publishWalletSnapshot(user_id);
 
     res.json({
       success: true,
@@ -70,6 +78,20 @@ app.get("/order/:orderId", (req, res) => {
   res.json({
     success: true,
     order,
+  });
+});
+
+app.get("/wallet/:userId", (req, res) => {
+  res.json({
+    success: true,
+    wallets: serializeWallet(Number(req.params.userId)),
+  });
+});
+
+app.get("/orderbook/:symbol", (req, res) => {
+  res.json({
+    success: true,
+    orderbook: serializeLocalBook(req.params.symbol),
   });
 });
 

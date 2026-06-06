@@ -5,12 +5,16 @@ const orderRouter = Router();
 
 orderRouter.post("/", authMiddleware, async (req, res) => {
   try {
+    const user = (req as any).user;
     const response = await fetch("http://localhost:4002/order", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(req.body),
+      body: JSON.stringify({
+        ...req.body,
+        user_id: user.userId,
+      }),
     });
 
     const data = await response.json();
@@ -22,9 +26,21 @@ orderRouter.post("/", authMiddleware, async (req, res) => {
 });
 orderRouter.get("/", authMiddleware, async (req, res) => {
   try {
-    const response = await fetch("http://localhost:4002/orders");
+    const user = (req as any).user;
+    const response = await fetch("http://localhost:4002/order");
 
     const data = await response.json();
+
+    if (Array.isArray(data.orders)) {
+      return res.json({
+        ...data,
+        orders: data.orders.filter((order: any) => {
+          const remaining = Number(order.quantity) - Number(order.filled ?? 0);
+
+          return order.user_id === user.userId && remaining > 0.00000001;
+        }),
+      });
+    }
 
     res.json(data);
   } catch (err) {

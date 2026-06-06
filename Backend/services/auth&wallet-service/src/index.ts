@@ -4,7 +4,6 @@ import { createKafka } from "../../../shared/kafka";
 import { createProducer } from "../../../shared/kafka/producer";
 import jwt from "jsonwebtoken";
 import { pool } from "./db";
-import { error } from "node:console";
 
 const app = express();
 const transporter = nodemailer.createTransport({
@@ -14,7 +13,7 @@ const transporter = nodemailer.createTransport({
     pass: "whty ldzu vkhv fhqt",
   },
 });
-const SECRET_KEY = "NIGGA JI";
+const SECRET_KEY = process.env.JWT_SECRET ?? "dev-secret";
 
 app.use(express.json());
 
@@ -30,6 +29,16 @@ const publisher = async (topic: string, value: any) => {
   });
 };
 
+async function initAuthDb() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+}
+
 app.post("/magic-link", async (req, res) => {
   const { email } = req.body;
   if (typeof email !== "string") {
@@ -38,17 +47,23 @@ app.post("/magic-link", async (req, res) => {
 
   const token = jwt.sign({ email }, SECRET_KEY, { expiresIn: "10m" });
 
-  const link = "http://localhost:3000/auth/verify?token=" + token;
+    const frontendUrl = process.env.FRONTEND_URL ?? "http://localhost:5173";
+    const link = `${frontendUrl}/auth/verify?token=${token}`;
 
-  await transporter.sendMail({
-    from: "no-reply@test.com",
-    to: email,
-    subject: "Your magic login link",
-    text: `Click here: ${link}`,
-  });
+  try {
+    await transporter.sendMail({
+      from: "no-reply@test.com",
+      to: email,
+      subject: "Your magic login link",
+      text: `Click here: ${link}`,
+    });
+  } catch (err) {
+    console.error(err);
+  }
 
   res.json({
     success: true,
+    link,
   });
 });
 
@@ -107,16 +122,35 @@ app.get("/verify", async (req, res) => {
   }
 });
 
-app.get("/balance", async (req, res) => {});
+app.get("/balance", async (req, res) => {
+  const userId = Number(req.query.id);
+
+  if (!Number.isFinite(userId)) {
+    return res.status(400).json({ error: "invalid user id" });
+  }
+
+  try {
+    const response = await fetch("http://localhost:4005/snapshot/wallets");
+    const wallets = await response.json();
+
+    res.json({
+      success: true,
+      wallets: wallets[userId] ?? {},
+    });
+  } catch {
+    res.status(500).json({ error: "wallet snapshot failed" });
+  }
+});
 
 app.post("/deposit", async (req, res) => {
-  const { userId, amount } = req.body;
+  const { userId, amount, asset = "USD" } = req.body;
 
-  if (!userId || amount == null || amount <= 0) {
+  if (!userId || amount == null || amount <= 0 || typeof asset !== "string") {
     return res.status(400).json({ error: "invalid input" });
   }
   await publisher("wallet_deposit", {
     userId,
+    asset,
     amount,
   });
   res.json({ sucesss: true });
@@ -135,6 +169,10 @@ app.post("/withdraw", async (req, res) => {
   res.json({ sucess: true });
 });
 
-app.listen(4001, () => {
-  console.log("Auth service running on 4001");
-});
+initAuthDb()
+  .then(() => {
+    app.listen(4001, () => {
+      console.log("Auth service running on 4001");
+    });
+  })
+  .catch(console.error);

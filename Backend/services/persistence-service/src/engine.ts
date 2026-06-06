@@ -28,6 +28,11 @@ type Wallet = {
   locked: number;
 };
 
+export type AggregatedLevel = {
+  price: number;
+  quantity: number;
+};
+
 export const offsets = {
   latestOrderbook: 0,
   latestWallet: 0,
@@ -90,7 +95,95 @@ export async function engineorderbook(
   applyLevels(askBook, asks);
 }
 
-async function flushOrderbooksToDb() {
+export async function initPersistenceDb() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS orderbook_snapshot (
+      symbol TEXT PRIMARY KEY,
+      snapshot JSONB NOT NULL,
+      kafka_offset BIGINT NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await pool.query(`
+    ALTER TABLE orderbook_snapshot
+    ADD COLUMN IF NOT EXISTS symbol TEXT
+  `);
+
+  await pool.query(`
+    ALTER TABLE orderbook_snapshot
+    ADD COLUMN IF NOT EXISTS snapshot JSONB NOT NULL DEFAULT '{}'::jsonb
+  `);
+
+  await pool.query(`
+    ALTER TABLE orderbook_snapshot
+    ADD COLUMN IF NOT EXISTS kafka_offset BIGINT NOT NULL DEFAULT 0
+  `);
+
+  await pool.query(`
+    ALTER TABLE orderbook_snapshot
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  `);
+
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS orderbook_snapshot_symbol_uidx
+    ON orderbook_snapshot (symbol)
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS wallet_snapshot (
+      id INTEGER PRIMARY KEY,
+      snapshot JSONB NOT NULL,
+      kafka_offset BIGINT NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await pool.query(`
+    ALTER TABLE wallet_snapshot
+    ADD COLUMN IF NOT EXISTS id INTEGER
+  `);
+
+  await pool.query(`
+    ALTER TABLE wallet_snapshot
+    ALTER COLUMN user_id DROP NOT NULL
+  `).catch(() => {});
+
+  await pool.query(`
+    ALTER TABLE wallet_snapshot
+    ADD COLUMN IF NOT EXISTS snapshot JSONB NOT NULL DEFAULT '{}'::jsonb
+  `);
+
+  await pool.query(`
+    ALTER TABLE wallet_snapshot
+    ADD COLUMN IF NOT EXISTS kafka_offset BIGINT NOT NULL DEFAULT 0
+  `);
+
+  await pool.query(`
+    ALTER TABLE wallet_snapshot
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  `);
+
+  await pool.query(`
+    UPDATE wallet_snapshot
+    SET id = 1
+    WHERE id IS NULL
+  `);
+
+  await pool.query(`
+    DELETE FROM wallet_snapshot a
+    USING wallet_snapshot b
+    WHERE a.id = b.id
+      AND a.ctid < b.ctid
+  `);
+
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS wallet_snapshot_id_uidx
+    ON wallet_snapshot (id)
+  `);
+}
+
+export async function flushOrderbooksToDb() {
   const client = await pool.connect();
 
   try {
@@ -133,7 +226,7 @@ async function flushOrderbooksToDb() {
   }
 }
 
-async function flushWalletsToDb() {
+export async function flushWalletsToDb() {
   const snapshot = Object.fromEntries(
     [...walletcopy.entries()].map(([userId, wallets]) => [
       userId,
@@ -179,6 +272,25 @@ export function serializeOrderbooks() {
   };
 }
 
+function aggregateBook(book?: OrderedMap<number, Order[]>): AggregatedLevel[] {
+  if (!book) return [];
+
+  return Array.from(book)
+    .map(([price, orders]) => ({
+      price,
+      quantity: orders.reduce((total, order) => total + (order.quantity - order.filled), 0),
+    }))
+    .filter((level) => level.quantity > 0);
+}
+
+export function serializeOrderbook(symbol: string) {
+  return {
+    symbol,
+    bids: aggregateBook(orderbookcopy.bids.get(symbol)).sort((a, b) => b.price - a.price),
+    asks: aggregateBook(orderbookcopy.asks.get(symbol)).sort((a, b) => a.price - b.price),
+  };
+}
+
 export function serializeWallets() {
   return Object.fromEntries(
     [...walletcopy.entries()].map(([userId, wallets]) => [
@@ -193,6 +305,8 @@ export async function recoverWallets() {
     SELECT snapshot, kafka_offset
     FROM wallet_snapshot
     WHERE id = 1
+    ORDER BY updated_at DESC
+    LIMIT 1
   `);
 
   const row = result.rows[0];
@@ -200,7 +314,10 @@ export async function recoverWallets() {
 
   offsets.recoveredWallet = Number(row.kafka_offset ?? 0);
 
-  for (const [userId, wallets] of Object.entries(row.snapshot)) {
+  const snapshot =
+    typeof row.snapshot === "string" ? JSON.parse(row.snapshot) : row.snapshot;
+
+  for (const [userId, wallets] of Object.entries(snapshot)) {
     walletcopy.set(Number(userId), new Map(Object.entries(wallets as any)));
   }
 
@@ -214,7 +331,9 @@ export async function recoverOrderbooks() {
   `);
 
   for (const row of result.rows) {
-    const { symbol, snapshot, kafka_offset } = row;
+    const { symbol, kafka_offset } = row;
+    const snapshot =
+      typeof row.snapshot === "string" ? JSON.parse(row.snapshot) : row.snapshot;
 
     const offset = Number(kafka_offset ?? 0);
 
