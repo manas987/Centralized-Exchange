@@ -1,5 +1,7 @@
 import { OrderedMap } from "js-sdsl";
 
+const DUST = 1e-9;
+
 export type Order = {
   id: number;
   user_id: number;
@@ -91,7 +93,7 @@ function matchLimitBuy(
   const askBook = getAsk(order.symbol);
   const bidBook = getBid(order.symbol);
 
-  while (order.quantity - order.filled > 0) {
+  while (order.quantity - order.filled > DUST) {
     const bestAsk = askBook.front();
 
     if (!bestAsk) break;
@@ -129,7 +131,7 @@ function matchLimitBuy(
     trades.get(order.symbol)!.push(trade);
     delta.trades.push(trade);
 
-    if (seller.quantity === seller.filled) {
+    if (seller.quantity - seller.filled <= DUST) {
       availableSellers.shift();
     }
 
@@ -142,7 +144,7 @@ function matchLimitBuy(
     }
     bigDeltaAsks.set(askPrice, availableSellers);
   }
-  if (order.quantity - order.filled > 0) {
+  if (order.quantity - order.filled > DUST) {
     addBid(order);
     delta.bids.push({
       price: order.price,
@@ -161,7 +163,7 @@ function matchLimitSell(
   const bidBook = getBid(order.symbol);
   const askBook = getAsk(order.symbol);
 
-  while (order.quantity - order.filled > 0) {
+  while (order.quantity - order.filled > DUST) {
     const bestBid = bidBook.back();
     if (!bestBid) break;
 
@@ -197,7 +199,7 @@ function matchLimitSell(
     trades.get(order.symbol)!.push(trade);
     delta.trades.push(trade);
 
-    if (buyer.quantity === buyer.filled) {
+    if (buyer.quantity - buyer.filled <= DUST) {
       availableBuyers.shift();
     }
 
@@ -212,7 +214,7 @@ function matchLimitSell(
     bigDeltaBids.set(bidPrice, availableBuyers);
   }
 
-  if (order.quantity - order.filled > 0) {
+  if (order.quantity - order.filled > DUST) {
     addAsk(order);
     delta.asks.push({
       price: order.price,
@@ -225,7 +227,7 @@ function matchLimitSell(
 function matchMarketBuy(order: Order, delta: OrderBookDelta, bigDelta: any) {
   const askBook = getAsk(order.symbol);
 
-  while (order.quantity - order.filled > 0) {
+  while (order.quantity - order.filled > DUST) {
     const bestAsk = askBook.front();
 
     if (!bestAsk) {
@@ -269,7 +271,7 @@ function matchMarketBuy(order: Order, delta: OrderBookDelta, bigDelta: any) {
     trades.get(order.symbol)!.push(trade);
     delta.trades.push(trade);
 
-    if (seller.filled >= seller.quantity) {
+    if (seller.quantity - seller.filled <= DUST) {
       availableSellers.shift();
     }
 
@@ -291,7 +293,7 @@ function matchMarketBuy(order: Order, delta: OrderBookDelta, bigDelta: any) {
 function matchMarketSell(order: Order, delta: OrderBookDelta, bigDelta: any) {
   const bidBook = getBid(order.symbol);
 
-  while (order.quantity - order.filled > 0) {
+  while (order.quantity - order.filled > DUST) {
     const bestBid = bidBook.back();
 
     if (!bestBid) {
@@ -335,7 +337,7 @@ function matchMarketSell(order: Order, delta: OrderBookDelta, bigDelta: any) {
     trades.get(order.symbol)!.push(trade);
     delta.trades.push(trade);
 
-    if (buyer.filled >= buyer.quantity) {
+    if (buyer.quantity - buyer.filled <= DUST) {
       availableBuyers.shift();
     }
 

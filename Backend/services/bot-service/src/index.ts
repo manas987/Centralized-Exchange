@@ -37,6 +37,8 @@ type MarketConfig = {
 
 type MarketState = {
   mid: number;
+  candle: number[];
+  step: number;
   ticks: number;
   ordersPlaced: number;
   tradesAttempted: number;
@@ -50,8 +52,14 @@ app.use(express.json());
 const PORT = numberFromEnv("BOT_PORT", 4010);
 const AUTH_URL = process.env.AUTH_SERVICE_URL ?? "http://localhost:4001";
 const TRADING_URL = process.env.TRADING_SERVICE_URL ?? "http://localhost:4002";
-const BOT_INTERVAL_MS = numberFromEnv("BOT_INTERVAL_MS", 1600);
+const BOT_INTERVAL_MS = numberFromEnv("BOT_INTERVAL_MS", 250);
 const BOT_START_DELAY_MS = numberFromEnv("BOT_START_DELAY_MS", 12_000);
+const MID_REVERSION = numberFromEnv("BOT_MID_REVERSION", 0.05);
+const VOLATILITY = numberFromEnv("BOT_VOLATILITY", 0.0012);
+const GAP_SCALE = numberFromEnv("BOT_GAP_SCALE", 0.0002);
+const WICK_SCALE = numberFromEnv("BOT_WICK_SCALE", 0.0008);
+const TAKES_PER_TICK = numberFromEnv("BOT_TAKES_PER_TICK", 8);
+const DUST = 1e-9;
 const BOT_AUTOSTART = process.env.BOT_AUTOSTART !== "false";
 const ENABLED_SYMBOLS = new Set(
   (process.env.BOT_SYMBOLS ?? "BTCUSD,ETHUSD,SOLUSD,XAUUSD,EURUSD")
@@ -61,7 +69,7 @@ const ENABLED_SYMBOLS = new Set(
 );
 
 const allMarkets: MarketConfig[] = [
-  makeMarket("BTCUSD", "BTC", 68000, 1, 0.004, 14, 6, 10, 9101, 9102),
+  makeMarket("BTCUSD", "BTC", 68000, 10, 0.004, 14, 6, 10, 9101, 9102),
   makeMarket("ETHUSD", "ETH", 3500, 0.1, 0.05, 16, 7, 12, 9201, 9202),
   makeMarket("SOLUSD", "SOL", 160, 0.01, 1.5, 18, 8, 14, 9301, 9302),
   makeMarket("XAUUSD", "XAU", 2350, 0.1, 0.08, 12, 5, 8, 9401, 9402),
@@ -74,6 +82,8 @@ const states = new Map<string, MarketState>(
     market.symbol,
     {
       mid: market.mid,
+      candle: [],
+      step: 0,
       ticks: 0,
       ordersPlaced: 0,
       tradesAttempted: 0,
@@ -83,6 +93,7 @@ const states = new Map<string, MarketState>(
 
 let running = false;
 let busy = false;
+let warmedUp = false;
 let interval: NodeJS.Timeout | null = null;
 
 app.get("/status", (_, res) => {
@@ -122,8 +133,12 @@ app.listen(PORT, () => {
 async function startBot() {
   if (running) return;
 
-  await waitForServices();
-  await fundBots();
+  if (!warmedUp) {
+    await waitForServices();
+    await fundBots();
+    warmedUp = true;
+  }
+
   running = true;
 
   await tick();
@@ -160,9 +175,7 @@ async function tick() {
   busy = true;
 
   try {
-    for (const market of markets) {
-      await tickMarket(market);
-    }
+    await Promise.all(markets.map((market) => tickMarket(market)));
   } finally {
     busy = false;
   }
@@ -183,9 +196,7 @@ async function tickMarket(market: MarketConfig) {
     const book = await fetchOrderBook(market.symbol);
     await maintainDepth(market, state, book);
 
-    if (state.ticks % 2 === 0) {
-      await takeLiquidity(market, state, book);
-    }
+    await takeLiquidity(market, state, book);
 
     state.lastError = undefined;
   } catch (err) {
@@ -204,39 +215,38 @@ async function maintainDepth(
   const missingBids = Math.max(0, market.levels - nearBids.length);
   const missingAsks = Math.max(0, market.levels - nearAsks.length);
 
+  const ladder = [];
+
   for (let index = 0; index < missingBids; index += 1) {
     const level = nearBids.length + index + 1;
-    const price = roundToTick(
-      state.mid * (1 - (market.spreadBps / 2 + level * market.stepBps) / 10_000),
-      market.tickSize,
-    );
-
-    await placeOrder({
+    ladder.push({
       userId: market.buyBotId,
       symbol: market.symbol,
-      side: "BUY",
-      price,
+      side: "BUY" as Side,
+      price: roundToTick(
+        state.mid * (1 - (market.spreadBps / 2 + level * market.stepBps) / 10_000),
+        market.tickSize,
+      ),
       quantity: sizeForLevel(market, level),
     });
-    state.ordersPlaced += 1;
   }
 
   for (let index = 0; index < missingAsks; index += 1) {
     const level = nearAsks.length + index + 1;
-    const price = roundToTick(
-      state.mid * (1 + (market.spreadBps / 2 + level * market.stepBps) / 10_000),
-      market.tickSize,
-    );
-
-    await placeOrder({
+    ladder.push({
       userId: market.sellBotId,
       symbol: market.symbol,
-      side: "SELL",
-      price,
+      side: "SELL" as Side,
+      price: roundToTick(
+        state.mid * (1 + (market.spreadBps / 2 + level * market.stepBps) / 10_000),
+        market.tickSize,
+      ),
       quantity: sizeForLevel(market, level),
     });
-    state.ordersPlaced += 1;
   }
+
+  await Promise.all(ladder.map((order) => placeOrder(order)));
+  state.ordersPlaced += ladder.length;
 }
 
 async function takeLiquidity(
@@ -244,26 +254,34 @@ async function takeLiquidity(
   state: MarketState,
   book: OrderBook,
 ) {
-  const takeAsk = Math.random() > 0.5;
-  const target = takeAsk ? book.asks[0] : book.bids[0];
+  const takes = [];
 
-  if (!target) return;
+  for (let index = 0; index < TAKES_PER_TICK; index += 1) {
+    const takeAsk = index % 2 === 0;
+    const side = takeAsk ? book.asks : book.bids;
+    const target = side[Math.floor(index / 2)];
 
-  const desiredQuantity = market.orderSize * (0.35 + Math.random() * 0.8);
-  const quantity = roundQuantity(Math.min(target.quantity, desiredQuantity));
+    if (!target) continue;
 
-  if (quantity <= 0) return;
+    const desiredQuantity = market.orderSize * (0.35 + Math.random() * 0.8);
+    const quantity = roundQuantity(Math.min(target.quantity, desiredQuantity));
 
-  await placeOrder({
-    userId: takeAsk ? market.buyBotId : market.sellBotId,
-    symbol: market.symbol,
-    side: takeAsk ? "BUY" : "SELL",
-    price: target.price,
-    quantity,
-  });
+    if (quantity <= DUST) continue;
 
-  state.tradesAttempted += 1;
-  state.ordersPlaced += 1;
+    takes.push({
+      userId: takeAsk ? market.buyBotId : market.sellBotId,
+      symbol: market.symbol,
+      side: (takeAsk ? "BUY" : "SELL") as Side,
+      price: target.price,
+      quantity,
+    });
+  }
+
+  if (takes.length === 0) return;
+
+  await Promise.all(takes.map((order) => placeOrder(order)));
+  state.tradesAttempted += takes.length;
+  state.ordersPlaced += takes.length;
 }
 
 async function placeOrder({
@@ -415,9 +433,36 @@ async function waitForEndpoint(url: string) {
   throw new Error(`service did not become ready: ${url}`);
 }
 
+function gaussian() {
+  const u = 1 - Math.random();
+  const v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function nextCandle(market: MarketConfig, state: MarketState) {
+  const prevClose = state.mid;
+  const pull = ((market.mid - prevClose) / market.mid) * MID_REVERSION;
+  const close = prevClose * Math.exp(gaussian() * VOLATILITY) * (1 + pull);
+  const open = prevClose * (1 + gaussian() * GAP_SCALE);
+
+  const maxBody = Math.max(open, close);
+  const minBody = Math.min(open, close);
+  const high = maxBody * (1 + Math.abs(gaussian()) * WICK_SCALE);
+  const low = minBody * (1 - Math.abs(gaussian()) * WICK_SCALE);
+
+  const extremesFirst = Math.random() > 0.5 ? [high, low] : [low, high];
+  return [open, extremesFirst[0], extremesFirst[1], close].map((price) =>
+    roundToTick(Math.max(market.tickSize, price), market.tickSize),
+  );
+}
+
 function driftMid(market: MarketConfig, state: MarketState) {
-  const drift = ((Math.random() - 0.5) * 2 * market.driftBps) / 10_000;
-  state.mid = roundToTick(Math.max(market.tickSize, state.mid * (1 + drift)), market.tickSize);
+  if (state.step === 0) {
+    state.candle = nextCandle(market, state);
+  }
+
+  state.mid = state.candle[state.step];
+  state.step = (state.step + 1) % state.candle.length;
 }
 
 function sizeForLevel(market: MarketConfig, level: number) {

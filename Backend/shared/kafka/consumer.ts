@@ -15,7 +15,14 @@ export async function createConsumer({
   fromBeginning?: boolean;
   onMessage: (data: { value: any; message: any }) => Promise<void>;
 }) {
-  const consumer = kafka.consumer({ groupId });
+  const consumer = kafka.consumer({
+    groupId,
+    retry: { retries: Number.MAX_SAFE_INTEGER },
+  });
+
+  consumer.on(consumer.events.CRASH, ({ payload }) => {
+    console.error(`[${groupId}] consumer crashed (restart=${payload.restart})`, payload.error);
+  });
 
   await consumer.connect();
 
@@ -23,14 +30,6 @@ export async function createConsumer({
     topic,
     fromBeginning: fromBeginning ?? (seekOffset != null),
   });
-
-  if (seekOffset) {
-    consumer.seek({
-      topic,
-      partition: 0,
-      offset: seekOffset,
-    });
-  }
 
   await consumer.run({
     eachMessage: async ({ message }) => {
@@ -52,6 +51,14 @@ export async function createConsumer({
       });
     },
   });
+
+  if (seekOffset) {
+    consumer.seek({
+      topic,
+      partition: 0,
+      offset: seekOffset,
+    });
+  }
 
   return consumer;
 }

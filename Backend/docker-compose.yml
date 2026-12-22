@@ -1,3 +1,5 @@
+name: cex
+
 services:
   zookeeper:
     image: confluentinc/cp-zookeeper:7.5.0
@@ -9,17 +11,17 @@ services:
     depends_on:
       - zookeeper
     ports:
-      - "9092:9092"
+      - "59092:59092"
     environment:
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:59092
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
 
   redis:
     image: redis:7
     ports:
-      - "6379:6379"
+      - "56379:6379"
 
   postgres:
     image: postgres:15
@@ -28,20 +30,19 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD:-password}
       POSTGRES_DB: ${DB_NAME:-trading}
     ports:
-      - "5432:5432"
+      - "55432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
 
   timescaledb:
     image: timescale/timescaledb:latest-pg17
-    container_name: timescaledb
     restart: always
     environment:
       POSTGRES_USER: ${TIMESCALEDB_USER:-user}
       POSTGRES_PASSWORD: ${TIMESCALEDB_PASSWORD:-password}
       POSTGRES_DB: ${TIMESCALEDB_NAME:-marketdata}
     ports:
-      - "5433:5432"
+      - "55433:5432"
     volumes:
       - timescaledb_data:/var/lib/postgresql/data
 

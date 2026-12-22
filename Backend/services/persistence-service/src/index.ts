@@ -3,13 +3,15 @@ import { createConsumer } from "../../../shared/kafka/consumer";
 import {
   engineorderbook,
   enginewallet,
-  flushOrderbooksToDb,
-  flushWalletsToDb,
   initPersistenceDb,
   offsets,
 } from "./engine";
 import express from "express";
-import { serializeOrderbook, serializeOrderbooks, serializeWallets } from "./engine";
+import {
+  serializeOrderbook,
+  serializeOrderbooks,
+  serializeWallets,
+} from "./engine";
 import { recoverOrderbooks, recoverWallets } from "./engine";
 import { createClient } from "redis";
 import { Pool } from "pg";
@@ -41,6 +43,54 @@ app.get("/snapshot/orderbook/:symbol", (req, res) => {
 
 app.get("/snapshot/wallets", (_, res) => {
   res.json(serializeWallets());
+});
+
+const CANDLE_INTERVALS: Record<string, string> = {
+  "1s": "1 second",
+  "1m": "1 minute",
+  "5m": "5 minutes",
+};
+
+app.get("/candles/:symbol", async (req, res) => {
+  const interval = CANDLE_INTERVALS[String(req.query.interval ?? "1s")] ?? "1 second";
+  const limit = Math.min(Number(req.query.limit ?? 500), 2000);
+
+  try {
+    const result = await timescalePool.query(
+      `
+        SELECT
+          EXTRACT(EPOCH FROM time_bucket($1::interval, time)) AS time,
+          first(price, time) AS open,
+          max(price) AS high,
+          min(price) AS low,
+          last(price, time) AS close,
+          sum(quantity) AS volume
+        FROM trades
+        WHERE symbol = $2
+        GROUP BY time_bucket($1::interval, time)
+        ORDER BY time DESC
+        LIMIT $3
+      `,
+      [interval, req.params.symbol, limit],
+    );
+
+    res.json({
+      success: true,
+      candles: result.rows
+        .map((row) => ({
+          time: Number(row.time),
+          open: Number(row.open),
+          high: Number(row.high),
+          low: Number(row.low),
+          close: Number(row.close),
+          volume: Number(row.volume),
+        }))
+        .reverse(),
+    });
+  } catch (err) {
+    console.error(err);
+    res.json({ success: true, candles: [] });
+  }
 });
 
 app.get("/trades/:symbol", async (req, res) => {
@@ -149,7 +199,6 @@ async function start() {
         }
       }
       offsets.latestOrderbook = Number(message.offset);
-      await flushOrderbooksToDb();
       await pub.publish(
         `orderbook.${symbol}`,
         JSON.stringify({
@@ -192,7 +241,6 @@ async function start() {
 
       enginewallet(userId, wallets);
       offsets.latestWallet = Number(message.offset);
-      await flushWalletsToDb();
       await pub.publish(
         `wallet.${userId}`,
         JSON.stringify({

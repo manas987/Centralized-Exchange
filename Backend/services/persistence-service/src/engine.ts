@@ -184,6 +184,8 @@ export async function initPersistenceDb() {
 }
 
 export async function flushOrderbooksToDb() {
+  if (offsets.latestOrderbook === 0) return;
+
   const client = await pool.connect();
 
   try {
@@ -227,6 +229,8 @@ export async function flushOrderbooksToDb() {
 }
 
 export async function flushWalletsToDb() {
+  if (offsets.latestWallet === 0) return;
+
   const snapshot = Object.fromEntries(
     [...walletcopy.entries()].map(([userId, wallets]) => [
       userId,
@@ -249,10 +253,22 @@ export async function flushWalletsToDb() {
   );
 }
 
-setInterval(() => {
-  flushOrderbooksToDb().catch(console.error);
-  flushWalletsToDb().catch(console.error);
-}, 600000);
+const FLUSH_INTERVAL_MS = Number(process.env.PERSISTENCE_FLUSH_MS) || 1000;
+let flushing = false;
+
+setInterval(async () => {
+  if (flushing) return;
+  flushing = true;
+
+  try {
+    await flushOrderbooksToDb();
+    await flushWalletsToDb();
+  } catch (err) {
+    console.error(err);
+  } finally {
+    flushing = false;
+  }
+}, FLUSH_INTERVAL_MS);
 
 export function serializeOrderbooks() {
   return {
@@ -280,7 +296,7 @@ function aggregateBook(book?: OrderedMap<number, Order[]>): AggregatedLevel[] {
       price,
       quantity: orders.reduce((total, order) => total + (order.quantity - order.filled), 0),
     }))
-    .filter((level) => level.quantity > 0);
+    .filter((level) => level.quantity > 1e-9);
 }
 
 export function serializeOrderbook(symbol: string) {

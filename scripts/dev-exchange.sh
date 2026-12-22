@@ -18,6 +18,9 @@ docker compose -f Backend/docker-compose.yml up -d
 
 sleep "${BOOT_WAIT:-12}"
 
+# dotenv.config() reads each service's own cwd, so load root .env into the environment instead
+if [[ -f .env ]]; then set -a; source .env; set +a; fi
+
 export JWT_SECRET="${JWT_SECRET:-dev-secret}"
 export FRONTEND_URL="${FRONTEND_URL:-http://localhost:5173}"
 export KAFKAJS_NO_PARTITIONER_WARNING="${KAFKAJS_NO_PARTITIONER_WARNING:-1}"

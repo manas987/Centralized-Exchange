@@ -3,6 +3,7 @@ import orderRouter from "./routes/orders";
 import authRouter from "./routes/auth";
 import walletRouter from "./routes/wallet";
 import marketRouter from "./routes/markets";
+import botRouter from "./routes/bot";
 
 const app = express();
 
@@ -28,5 +29,6 @@ app.use("/orders", orderRouter);
 app.use("/auth", authRouter);
 app.use("/wallet", walletRouter);
 app.use("/markets", marketRouter);
+app.use("/bot", botRouter);
 
 export default app;

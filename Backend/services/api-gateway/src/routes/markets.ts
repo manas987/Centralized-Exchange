@@ -32,6 +32,21 @@ marketRouter.get("/:symbol/orderbook", async (req, res) => {
   }
 });
 
+marketRouter.get("/:symbol/candles", async (req, res) => {
+  try {
+    const interval = String(req.query.interval ?? "1s");
+    const limit = req.query.limit ?? 500;
+    const response = await fetch(
+      `${PERSISTENCE_SERVICE_URL}/candles/${req.params.symbol}?interval=${interval}&limit=${limit}`,
+    );
+    const data = await response.json();
+
+    res.status(response.status).json(data);
+  } catch {
+    res.status(500).json({ error: "candle service failed" });
+  }
+});
+
 marketRouter.get("/:symbol/trades", async (req, res) => {
   try {
     const limit = req.query.limit ?? 200;
